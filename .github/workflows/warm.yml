@@ -1,0 +1,17 @@
+name: warm
+on:
+  schedule:
+    - cron: "7 * * * *"   # hourly check (GitHub may start it a little late)
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: warm
+jobs:
+  warm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash warm.sh
+        env:
+          CODEX_AUTH: ${{ secrets.CODEX_AUTH }}

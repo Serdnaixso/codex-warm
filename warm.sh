@@ -1,16 +1,30 @@
 #!/usr/bin/env bash
 # Cloud half of codex-warm (the PC half is ~/.local/bin/codex-warm): keeps a Codex 5-hour usage window
-# running while the PC is off. When the window in state/next has ended, sends Codex one tiny message
+# running while the PC is off. When the window in state/next ends, sends Codex one tiny message
 # (lightest model, low effort) and records the new window end.
+# GitHub starts scheduled runs late (often 30-40 min), so runs come every 10 min and a run that finds the
+# window ending within the next 50 min waits for it and pings on time (+90 s, after the PC's own +30 s
+# ping, re-reading state/next first so the two never both ping).
 # The login copy in the CODEX_AUTH secret has NO refresh token: this job can't renew the login (so it
 # can never log the PC out), and it simply stops pinging if the PC hasn't uploaded a fresh copy lately.
 set -euo pipefail
-now=$(date +%s)
 next=$(cat state/next 2>/dev/null || echo 0)
-if [ "$now" -lt "$next" ]; then
+wait=$(( next + 90 - $(date +%s) ))
+if [ "$wait" -gt 3000 ]; then
   echo "A window is running until $(date -ud "@$next" '+%F %H:%M UTC'); nothing to do."
   exit 0
 fi
+if [ "$wait" -gt 0 ]; then
+  echo "The window ends at $(date -ud "@$next" '+%H:%M UTC'); waiting ${wait}s to ping on time."
+  sleep "$wait"
+  git pull -q --ff-only
+  next=$(cat state/next 2>/dev/null || echo 0)
+  if [ "$(date +%s)" -lt "$next" ]; then
+    echo "The PC already started a new window (until $(date -ud "@$next" '+%H:%M UTC'))."
+    exit 0
+  fi
+fi
+now=$(date +%s)
 left=$(CODEX_AUTH="$CODEX_AUTH" python3 -I -c '
 import base64, json, os, time
 t = json.loads(os.environ["CODEX_AUTH"])["tokens"]["access_token"].split(".")[1]
@@ -36,7 +50,7 @@ if ./codex exec --ignore-user-config --ephemeral --skip-git-repo-check -s read-o
   git config user.name codex-warm
   git config user.email codex-warm@users.noreply.github.com
   git commit -qm "window until $(date -ud "@$next" '+%F %H:%M UTC')" state/next
-  git push -q
+  git pull -q --rebase && git push -q
 else
   echo "Ping failed."
   exit 1
